@@ -1,16 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import {
-  StyleSheet,
-  Text,
-  View,
-  TextInput,
-  TouchableOpacity,
-  FlatList,
-  ScrollView,
-  Alert,
-  ActivityIndicator,
-  Vibration,
-} from 'react-native';
+import { StyleSheet, Text, View, TextInput, TouchableOpacity, FlatList, ScrollView, Alert, ActivityIndicator, Vibration, } from 'react-native';
 import axios from 'axios';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -35,9 +24,7 @@ function formatarTempoEspera(pessoasNaFrente) {
   return resto > 0 ? `~${horas}h ${resto}min` : `~${horas}h`;
 }
 
-// ----------------------------------------------------------------------------
-// 1. TELA INICIAL (Painel da Fila / Home)
-// ----------------------------------------------------------------------------
+// TELA INICIAL (Painel da Fila / Home)
 function PainelFilaScreen({ navigation, fila, atendimentoAtual, carregando, onAtualizar }) {
   const [busca, setBusca] = useState('');
   const [filtroServico, setFiltroServico] = useState('Todos');
@@ -190,9 +177,8 @@ function PainelFilaScreen({ navigation, fila, atendimentoAtual, carregando, onAt
   );
 }
 
-// ----------------------------------------------------------------------------
-// 2. TELA DE RETIRADA DE SENHA (Nova Senha + Preferencial + Assunto Rápido)
-// ----------------------------------------------------------------------------
+// TELA DE RETIRADA DE SENHA 
+
 function NovaSenhaScreen({ navigation, onSenhaCriada }) {
   const [nome, setNome] = useState('');
   const [servico, setServico] = useState(SERVICOS_DISPONIVEIS[0].nome);
@@ -302,9 +288,7 @@ function NovaSenhaScreen({ navigation, onSenhaCriada }) {
   );
 }
 
-// ----------------------------------------------------------------------------
-// 3. TELA "MINHA SENHA" (Acompanhamento Interativo: PUT e DELETE)
-// ----------------------------------------------------------------------------
+// TELA "MINHA SENHA" 
 function MinhaSenhaScreen({ navigation, minhaSenhaId, fila, onLimparMinhaSenha, onAtualizar }) {
   const senhaAtual = fila.find((item) => item.id === minhaSenhaId) || null;
   const statusAnteriorRef = useRef(null);
@@ -546,9 +530,7 @@ function MinhaSenhaScreen({ navigation, minhaSenhaId, fila, onLimparMinhaSenha, 
   );
 }
 
-// ----------------------------------------------------------------------------
-// 4. TELA DE GERENCIAMENTO / ATENDENTE (Chamar Próximo + Chamar Preferencial)
-// ----------------------------------------------------------------------------
+//  TELA DE GERENCIAMENTO / ATENDENTE 
 function AtendenteScreen({ fila, historico, atendimentoAtual, onAtualizar }) {
   const aguardando = fila.filter((item) => item.status === 'Aguardando');
   const proximaSenha = aguardando[0] || null;
@@ -738,9 +720,7 @@ function AtendenteScreen({ fila, historico, atendimentoAtual, onAtualizar }) {
   );
 }
 
-// ----------------------------------------------------------------------------
 // COMPONENTE PRINCIPAL
-// ----------------------------------------------------------------------------
 export default function App() {
   const [fila, setFila] = useState([]);
   const [historico, setHistorico] = useState([]);
@@ -833,9 +813,6 @@ export default function App() {
   );
 }
 
-// ----------------------------------------------------------------------------
-// ESTILOS
-// ----------------------------------------------------------------------------
 const styles = StyleSheet.create({
   container: {
     flex: 1,
