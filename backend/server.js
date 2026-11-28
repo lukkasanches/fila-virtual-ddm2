@@ -21,15 +21,19 @@ db.serialize(() => {
       numero TEXT NOT NULL,
       nome TEXT NOT NULL,
       servico TEXT NOT NULL,
+      observacao TEXT DEFAULT '',
       status TEXT NOT NULL DEFAULT 'Aguardando',
       criado_em DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
+
+  // Garante coluna observacao caso o fila.db já exista de antes
+  db.run(`ALTER TABLE fila ADD COLUMN observacao TEXT DEFAULT ''`, () => {});
 });
 
 const STATUS_VALIDOS = ['Aguardando', 'Atendendo', 'Finalizado'];
 
-// Ordena colocando 'Atendendo' primeiro, depois 'Preferencial' antes das demais, e por ordem de chegada (id ASC)
+// Ordena: Atendendo primeiro, depois Preferencial antes das demais, e por ordem de chegada (id ASC)
 const ORDEM_FILA_SQL = `
   ORDER BY
     CASE WHEN status = 'Atendendo' THEN 0 ELSE 1 END ASC,
@@ -37,184 +41,184 @@ const ORDEM_FILA_SQL = `
     id ASC
 `;
 
-// 1. GET /fila - Lista senhas ativas ordenadas por prioridade e chegada (suporta ?incluirFinalizados=true)
-app.get('/fila', (req, res) => {
-  const incluirFinalizados = req.query.incluirFinalizados === 'true';
-  const sql = incluirFinalizados
-    ? `SELECT * FROM fila ${ORDEM_FILA_SQL}`
-    : `SELECT * FROM fila WHERE status != 'Finalizado' ${ORDEM_FILA_SQL}`;
-
-  db.all(sql, [], (err, rows) => {
-    if (err) {
-      return res.status(500).json({ erro: 'Erro ao buscar a fila.', detalhe: err.message });
-    }
-    res.json(rows);
+function runQuery(sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.run(sql, params, function (err) {
+      if (err) return reject(err);
+      resolve({ lastID: this.lastID, changes: this.changes });
+    });
   });
+}
+
+function getQuery(sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.get(sql, params, (err, row) => {
+      if (err) return reject(err);
+      resolve(row);
+    });
+  });
+}
+
+function allQuery(sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.all(sql, params, (err, rows) => {
+      if (err) return reject(err);
+      resolve(rows);
+    });
+  });
+}
+
+// 1. GET /fila - Lista senhas ativas ordenadas por prioridade e chegada (suporta ?incluirFinalizados=true)
+app.get('/fila', async (req, res) => {
+  try {
+    const incluirFinalizados = req.query.incluirFinalizados === 'true';
+    const sql = incluirFinalizados
+      ? `SELECT * FROM fila ${ORDEM_FILA_SQL}`
+      : `SELECT * FROM fila WHERE status != 'Finalizado' ${ORDEM_FILA_SQL}`;
+    const rows = await allQuery(sql);
+    res.json(rows);
+  } catch (err) {
+    res.status(500).json({ erro: 'Erro ao buscar a fila.', detalhe: err.message });
+  }
 });
 
 // 2. GET /fila/atual - Retorna a senha que está sendo atendida no momento
-app.get('/fila/atual', (req, res) => {
-  db.get(
-    `SELECT * FROM fila WHERE status = 'Atendendo' ORDER BY id ASC LIMIT 1`,
-    [],
-    (err, row) => {
-      if (err) {
-        return res.status(500).json({ erro: 'Erro ao buscar senha atual.', detalhe: err.message });
-      }
-      res.json(row || null);
-    }
-  );
+app.get('/fila/atual', async (req, res) => {
+  try {
+    const row = await getQuery(
+      `SELECT * FROM fila WHERE status = 'Atendendo' ORDER BY id ASC LIMIT 1`
+    );
+    res.json(row || null);
+  } catch (err) {
+    res.status(500).json({ erro: 'Erro ao buscar senha atual.', detalhe: err.message });
+  }
 });
 
 // 3. POST /fila - Gera e salva uma nova senha digital no banco
-app.post('/fila', (req, res) => {
-  const nome = typeof req.body.nome === 'string' ? req.body.nome.trim() : '';
-  const servico = typeof req.body.servico === 'string' ? req.body.servico.trim() : '';
+app.post('/fila', async (req, res) => {
+  try {
+    const nome = typeof req.body.nome === 'string' ? req.body.nome.trim() : '';
+    const servico = typeof req.body.servico === 'string' ? req.body.servico.trim() : '';
+    const observacao = typeof req.body.observacao === 'string' ? req.body.observacao.trim() : '';
 
-  if (!nome || !servico) {
-    return res.status(400).json({ erro: 'Nome e serviço são obrigatórios.' });
-  }
-
-  db.get(`SELECT MAX(id) AS maxId FROM fila`, [], (err, row) => {
-    if (err) {
-      return res.status(500).json({ erro: 'Erro ao calcular próxima senha.', detalhe: err.message });
+    if (!nome || !servico) {
+      return res.status(400).json({ erro: 'Nome e serviço são obrigatórios.' });
     }
 
+    const row = await getQuery(`SELECT MAX(id) AS maxId FROM fila`);
     const proximoId = (row && row.maxId ? row.maxId : 0) + 1;
     const prefixo = servico === 'Preferencial' ? 'P' : 'N';
     const numero = `#${prefixo}${String(proximoId).padStart(3, '0')}`;
 
-    db.run(
-      `INSERT INTO fila (numero, nome, servico, status) VALUES (?, ?, ?, 'Aguardando')`,
-      [numero, nome, servico],
-      function (insertErr) {
-        if (insertErr) {
-          return res.status(500).json({ erro: 'Erro ao salvar senha.', detalhe: insertErr.message });
-        }
-
-        db.get(`SELECT * FROM fila WHERE id = ?`, [this.lastID], (selectErr, createdRow) => {
-          if (selectErr) {
-            return res.status(500).json({ erro: 'Senha criada, mas houve erro ao consultar.' });
-          }
-          res.status(201).json(createdRow);
-        });
-      }
+    const inserted = await runQuery(
+      `INSERT INTO fila (numero, nome, servico, observacao, status) VALUES (?, ?, ?, ?, 'Aguardando')`,
+      [numero, nome, servico, observacao]
     );
-  });
+
+    const createdRow = await getQuery(`SELECT * FROM fila WHERE id = ?`, [inserted.lastID]);
+    res.status(201).json(createdRow);
+  } catch (err) {
+    res.status(500).json({ erro: 'Erro ao salvar senha.', detalhe: err.message });
+  }
 });
 
-// 4. PUT /fila/:id - Atualiza os dados (nome ou serviço) de uma senha
-app.put('/fila/:id', (req, res) => {
-  const id = Number(req.params.id);
-  const nome = typeof req.body.nome === 'string' ? req.body.nome.trim() : '';
-  const servico = typeof req.body.servico === 'string' ? req.body.servico.trim() : '';
+// 4. PUT /fila/:id - Atualiza os dados (nome, serviço ou observação) de uma senha
+app.put('/fila/:id', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const nome = typeof req.body.nome === 'string' ? req.body.nome.trim() : '';
+    const servico = typeof req.body.servico === 'string' ? req.body.servico.trim() : '';
+    const observacao = typeof req.body.observacao === 'string' ? req.body.observacao.trim() : '';
 
-  if (!Number.isInteger(id) || id <= 0) {
-    return res.status(400).json({ erro: 'ID inválido.' });
-  }
-  if (!nome || !servico) {
-    return res.status(400).json({ erro: 'Nome e serviço são obrigatórios para atualizar.' });
-  }
-
-  const prefixo = servico === 'Preferencial' ? 'P' : 'N';
-  const numeroAtualizado = `#${prefixo}${String(id).padStart(3, '0')}`;
-
-  db.run(
-    `UPDATE fila SET numero = ?, nome = ?, servico = ? WHERE id = ?`,
-    [numeroAtualizado, nome, servico, id],
-    function (err) {
-      if (err) {
-        return res.status(500).json({ erro: 'Erro ao atualizar senha.', detalhe: err.message });
-      }
-      if (this.changes === 0) {
-        return res.status(404).json({ erro: 'Senha não encontrada.' });
-      }
-
-      db.get(`SELECT * FROM fila WHERE id = ?`, [id], (selectErr, updatedRow) => {
-        if (selectErr) {
-          return res.status(500).json({ erro: 'Erro ao consultar senha atualizada.' });
-        }
-        res.json({ mensagem: 'Senha atualizada com sucesso!', senha: updatedRow });
-      });
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ erro: 'ID inválido.' });
     }
-  );
+    if (!nome || !servico) {
+      return res.status(400).json({ erro: 'Nome e serviço são obrigatórios para atualizar.' });
+    }
+
+    const prefixo = servico === 'Preferencial' ? 'P' : 'N';
+    const numeroAtualizado = `#${prefixo}${String(id).padStart(3, '0')}`;
+
+    const updated = await runQuery(
+      `UPDATE fila SET numero = ?, nome = ?, servico = ?, observacao = ? WHERE id = ?`,
+      [numeroAtualizado, nome, servico, observacao, id]
+    );
+
+    if (updated.changes === 0) {
+      return res.status(404).json({ erro: 'Senha não encontrada.' });
+    }
+
+    const updatedRow = await getQuery(`SELECT * FROM fila WHERE id = ?`, [id]);
+    res.json({ mensagem: 'Senha atualizada com sucesso!', senha: updatedRow });
+  } catch (err) {
+    res.status(500).json({ erro: 'Erro ao atualizar senha.', detalhe: err.message });
+  }
 });
 
 // 5. PATCH /fila/:id/status - Avança/altera o status (Aguardando -> Atendendo -> Finalizado)
-app.patch('/fila/:id/status', (req, res) => {
-  const id = Number(req.params.id);
-  const { status } = req.body;
+app.patch('/fila/:id/status', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const { status } = req.body;
 
-  if (!Number.isInteger(id) || id <= 0) {
-    return res.status(400).json({ erro: 'ID inválido.' });
-  }
-  if (!STATUS_VALIDOS.includes(status)) {
-    return res.status(400).json({
-      erro: `Status inválido. Use um de: ${STATUS_VALIDOS.join(', ')}.`,
-    });
-  }
-
-  const atualizarStatus = () => {
-    db.run(`UPDATE fila SET status = ? WHERE id = ?`, [status, id], function (err) {
-      if (err) {
-        return res.status(500).json({ erro: 'Erro ao alterar status.', detalhe: err.message });
-      }
-      if (this.changes === 0) {
-        return res.status(404).json({ erro: 'Senha não encontrada.' });
-      }
-
-      db.get(`SELECT * FROM fila WHERE id = ?`, [id], (selectErr, updatedRow) => {
-        if (selectErr) {
-          return res.status(500).json({ erro: 'Erro ao consultar senha.' });
-        }
-        res.json({ mensagem: `Status alterado para ${status}.`, senha: updatedRow });
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ erro: 'ID inválido.' });
+    }
+    if (!STATUS_VALIDOS.includes(status)) {
+      return res.status(400).json({
+        erro: `Status inválido. Use um de: ${STATUS_VALIDOS.join(', ')}.`,
       });
-    });
-  };
+    }
 
-  if (status === 'Atendendo') {
-    db.run(
-      `UPDATE fila SET status = 'Finalizado' WHERE status = 'Atendendo' AND id != ?`,
-      [id],
-      (err) => {
-        if (err) {
-          return res.status(500).json({ erro: 'Erro ao encerrar atendimento anterior.', detalhe: err.message });
-        }
-        atualizarStatus();
-      }
-    );
-  } else {
-    atualizarStatus();
+    const alvo = await getQuery(`SELECT * FROM fila WHERE id = ?`, [id]);
+    if (!alvo) {
+      return res.status(404).json({ erro: 'Senha não encontrada.' });
+    }
+
+    if (status === 'Atendendo') {
+      await runQuery(
+        `UPDATE fila SET status = 'Finalizado' WHERE status = 'Atendendo' AND id != ?`,
+        [id]
+      );
+    }
+
+    await runQuery(`UPDATE fila SET status = ? WHERE id = ?`, [status, id]);
+    const updatedRow = await getQuery(`SELECT * FROM fila WHERE id = ?`, [id]);
+
+    res.json({ mensagem: `Status alterado para ${status}.`, senha: updatedRow });
+  } catch (err) {
+    res.status(500).json({ erro: 'Erro ao alterar status.', detalhe: err.message });
   }
 });
 
 // 6a. DELETE /fila/historico - Limpa apenas os atendimentos já finalizados
-app.delete('/fila/historico', (req, res) => {
-  db.run(`DELETE FROM fila WHERE status = 'Finalizado'`, [], function (err) {
-    if (err) {
-      return res.status(500).json({ erro: 'Erro ao limpar histórico.', detalhe: err.message });
-    }
-    res.json({ mensagem: 'Histórico de finalizados limpo.', removidos: this.changes });
-  });
+app.delete('/fila/historico', async (req, res) => {
+  try {
+    const result = await runQuery(`DELETE FROM fila WHERE status = 'Finalizado'`);
+    res.json({ mensagem: 'Histórico de finalizados limpo.', removidos: result.changes });
+  } catch (err) {
+    res.status(500).json({ erro: 'Erro ao limpar histórico.', detalhe: err.message });
+  }
 });
 
 // 6b. DELETE /fila/:id - Cancela e remove uma senha da fila
-app.delete('/fila/:id', (req, res) => {
-  const id = Number(req.params.id);
-
-  if (!Number.isInteger(id) || id <= 0) {
-    return res.status(400).json({ erro: 'ID inválido.' });
-  }
-
-  db.run(`DELETE FROM fila WHERE id = ?`, [id], function (err) {
-    if (err) {
-      return res.status(500).json({ erro: 'Erro ao remover senha.', detalhe: err.message });
+app.delete('/fila/:id', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ erro: 'ID inválido.' });
     }
-    if (this.changes === 0) {
+
+    const result = await runQuery(`DELETE FROM fila WHERE id = ?`, [id]);
+    if (result.changes === 0) {
       return res.status(404).json({ erro: 'Senha não encontrada.' });
     }
+
     res.json({ mensagem: 'Senha removida da fila com sucesso.' });
-  });
+  } catch (err) {
+    res.status(500).json({ erro: 'Erro ao remover senha.', detalhe: err.message });
+  }
 });
 
 const PORT = 3000;

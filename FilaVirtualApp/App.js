@@ -16,11 +16,11 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 
 const API_URL = 'http://192.168.1.17:3000';
-const TEMPO_MEDIO_MIN = 4; // Estimativa de 4 minutos por atendimento
+const TEMPO_MEDIO_MIN = 4;
 
 const SERVICOS_DISPONIVEIS = [
   { nome: 'Atendimento Comum', descricao: 'Atendimento geral por ordem de chegada' },
-  { nome: 'Preferencial', descricao: 'Prioridade na fila (idosos, gestantes, PCD)' },
+  { nome: 'Preferencial', descricao: 'Prioridade na fila (idosos, gestantes, PCD, etc.)' },
   { nome: 'Retirada Rápida', descricao: 'Entrega ou retirada rápida de documentos/pedidos' },
 ];
 
@@ -49,7 +49,8 @@ function PainelFilaScreen({ navigation, fila, atendimentoAtual, carregando, onAt
     const bateBusca =
       !termo ||
       item.nome.toLowerCase().includes(termo) ||
-      item.numero.toLowerCase().includes(termo);
+      item.numero.toLowerCase().includes(termo) ||
+      (item.observacao && item.observacao.toLowerCase().includes(termo));
     const bateFiltro = filtroServico === 'Todos' || item.servico === filtroServico;
     return bateBusca && bateFiltro;
   });
@@ -66,7 +67,6 @@ function PainelFilaScreen({ navigation, fila, atendimentoAtual, carregando, onAt
         </TouchableOpacity>
       </View>
 
-      {/* Painel da senha chamada agora */}
       <View style={styles.painelAtual}>
         <Text style={styles.painelLabel}>CHAMANDO AGORA</Text>
         {atendimentoAtual ? (
@@ -75,13 +75,15 @@ function PainelFilaScreen({ navigation, fila, atendimentoAtual, carregando, onAt
             <Text style={styles.nomeDestaque}>
               {atendimentoAtual.nome} • {atendimentoAtual.servico}
             </Text>
+            {!!atendimentoAtual.observacao && (
+              <Text style={styles.obsDestaque}>Assunto: {atendimentoAtual.observacao}</Text>
+            )}
           </>
         ) : (
           <Text style={styles.semAtendimento}>Nenhuma senha em atendimento no momento</Text>
         )}
       </View>
 
-      {/* Resumo + Botão Retirar Senha */}
       <View style={styles.resumoCard}>
         <View>
           <Text style={styles.resumoTitulo}>Em espera</Text>
@@ -98,10 +100,9 @@ function PainelFilaScreen({ navigation, fila, atendimentoAtual, carregando, onAt
         </TouchableOpacity>
       </View>
 
-      {/* Busca e Filtros */}
       <TextInput
         style={styles.inputBusca}
-        placeholder="Buscar por nome ou senha (ex: #N001)..."
+        placeholder="Buscar por nome, senha (#P001) ou assunto..."
         placeholderTextColor="#94a3b8"
         value={busca}
         onChangeText={setBusca}
@@ -147,24 +148,22 @@ function PainelFilaScreen({ navigation, fila, atendimentoAtual, carregando, onAt
                   ehPreferencial && item.status === 'Aguardando' && styles.cardPreferencial,
                 ]}
               >
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, paddingRight: 8 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <Text
-                      style={[
-                        styles.itemNumero,
-                        ehPreferencial && { color: '#7c3aed' },
-                      ]}
-                    >
+                    <Text style={[styles.itemNumero, ehPreferencial && { color: '#7c3aed' }]}>
                       {item.numero}
                     </Text>
                     {ehPreferencial && (
                       <View style={styles.badgePreferencial}>
-                        <Text style={styles.badgePreferencialTexto}>PRIORIDADE</Text>
+                        <Text style={styles.badgePreferencialTexto}>PREFERENCIAL</Text>
                       </View>
                     )}
                   </View>
                   <Text style={styles.itemNome}>{item.nome}</Text>
                   <Text style={styles.itemServico}>{item.servico}</Text>
+                  {!!item.observacao && (
+                    <Text style={styles.itemObs}>Obs: {item.observacao}</Text>
+                  )}
                 </View>
 
                 <View style={{ alignItems: 'flex-end' }}>
@@ -192,11 +191,12 @@ function PainelFilaScreen({ navigation, fila, atendimentoAtual, carregando, onAt
 }
 
 // ----------------------------------------------------------------------------
-// 2. TELA DE RETIRADA DE SENHA (Nova Senha)
+// 2. TELA DE RETIRADA DE SENHA (Nova Senha + Preferencial + Assunto Rápido)
 // ----------------------------------------------------------------------------
 function NovaSenhaScreen({ navigation, onSenhaCriada }) {
   const [nome, setNome] = useState('');
   const [servico, setServico] = useState(SERVICOS_DISPONIVEIS[0].nome);
+  const [observacao, setObservacao] = useState('');
   const [enviando, setEnviando] = useState(false);
 
   const handleCriarSenha = async () => {
@@ -211,9 +211,11 @@ function NovaSenhaScreen({ navigation, onSenhaCriada }) {
       const response = await axios.post(`${API_URL}/fila`, {
         nome: nomeLimpo,
         servico,
+        observacao: observacao.trim(),
       });
       const novaSenha = response.data;
       setNome('');
+      setObservacao('');
       setServico(SERVICOS_DISPONIVEIS[0].nome);
       await onSenhaCriada(novaSenha);
       Alert.alert('Senha Gerada!', `Seu código é ${novaSenha.numero}.`, [
@@ -236,33 +238,37 @@ function NovaSenhaScreen({ navigation, onSenhaCriada }) {
     <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 32 }}>
       <Text style={styles.titulo}>Retirar Senha</Text>
       <Text style={styles.subtituloTopo}>
-        Escolha o atendimento e gere seu ticket digital
+        Escolha o atendimento (incluindo Preferencial) e gere seu ticket
       </Text>
 
       <View style={styles.cardForm}>
         <Text style={styles.label}>Seu nome ou apelido</Text>
         <TextInput
           style={styles.input}
-          placeholder="Ex: Emanuelly"
+          placeholder="Ex: Luka Sanches"
           placeholderTextColor="#94a3b8"
           value={nome}
           onChangeText={setNome}
         />
 
         <Text style={styles.label}>Tipo de atendimento</Text>
-        <View style={{ gap: 10, marginBottom: 18 }}>
+        <View style={{ gap: 10, marginBottom: 14 }}>
           {SERVICOS_DISPONIVEIS.map((opcao) => {
             const selecionado = servico === opcao.nome;
+            const ehPref = opcao.nome === 'Preferencial';
             return (
               <TouchableOpacity
                 key={opcao.nome}
-                style={[styles.opcaoCard, selecionado && styles.opcaoCardSelecionado]}
+                style={[
+                  styles.opcaoCard,
+                  selecionado && (ehPref ? styles.opcaoCardPreferencial : styles.opcaoCardSelecionado),
+                ]}
                 onPress={() => setServico(opcao.nome)}
               >
                 <Text
                   style={[
                     styles.opcaoTitulo,
-                    selecionado && styles.opcaoTituloSelecionado,
+                    selecionado && { color: ehPref ? '#6d28d9' : '#1d4ed8' },
                   ]}
                 >
                   {opcao.nome}
@@ -272,6 +278,15 @@ function NovaSenhaScreen({ navigation, onSenhaCriada }) {
             );
           })}
         </View>
+
+        <Text style={styles.label}>Assunto / Observação (opcional)</Text>
+        <TextInput
+          style={styles.input}
+          placeholder="Ex: Retirar documento ou dúvida rápida"
+          placeholderTextColor="#94a3b8"
+          value={observacao}
+          onChangeText={setObservacao}
+        />
 
         <TouchableOpacity
           style={[styles.btnPrimario, enviando && { opacity: 0.7 }]}
@@ -288,7 +303,7 @@ function NovaSenhaScreen({ navigation, onSenhaCriada }) {
 }
 
 // ----------------------------------------------------------------------------
-// 3. TELA "MINHA SENHA" (Acompanhamento Interativo: PUT e DELETE + Alerta de Chamada)
+// 3. TELA "MINHA SENHA" (Acompanhamento Interativo: PUT e DELETE)
 // ----------------------------------------------------------------------------
 function MinhaSenhaScreen({ navigation, minhaSenhaId, fila, onLimparMinhaSenha, onAtualizar }) {
   const senhaAtual = fila.find((item) => item.id === minhaSenhaId) || null;
@@ -297,12 +312,14 @@ function MinhaSenhaScreen({ navigation, minhaSenhaId, fila, onLimparMinhaSenha, 
   const [editando, setEditando] = useState(false);
   const [nomeEdit, setNomeEdit] = useState('');
   const [servicoEdit, setServicoEdit] = useState(SERVICOS_DISPONIVEIS[0].nome);
+  const [obsEdit, setObsEdit] = useState('');
   const [salvando, setSalvando] = useState(false);
 
   useEffect(() => {
     if (senhaAtual) {
       setNomeEdit(senhaAtual.nome);
       setServicoEdit(senhaAtual.servico);
+      setObsEdit(senhaAtual.observacao || '');
 
       if (
         statusAnteriorRef.current === 'Aguardando' &&
@@ -338,6 +355,7 @@ function MinhaSenhaScreen({ navigation, minhaSenhaId, fila, onLimparMinhaSenha, 
       await axios.put(`${API_URL}/fila/${senhaAtual.id}`, {
         nome: nomeLimpo,
         servico: servicoEdit,
+        observacao: obsEdit.trim(),
       });
       setEditando(false);
       await onAtualizar();
@@ -430,6 +448,11 @@ function MinhaSenhaScreen({ navigation, minhaSenhaId, fila, onLimparMinhaSenha, 
                 <Text style={styles.ticketInfo}>
                   <Text style={{ fontWeight: 'bold' }}>Atendimento:</Text> {senhaAtual.servico}
                 </Text>
+                {!!senhaAtual.observacao && (
+                  <Text style={styles.ticketInfo}>
+                    <Text style={{ fontWeight: 'bold' }}>Assunto:</Text> {senhaAtual.observacao}
+                  </Text>
+                )}
                 <Text style={styles.ticketInfo}>
                   <Text style={{ fontWeight: 'bold' }}>Pessoas na sua frente:</Text>{' '}
                   {sendoAtendido ? '0 (Você está sendo atendido!)' : pessoasNaFrente}
@@ -485,6 +508,14 @@ function MinhaSenhaScreen({ navigation, minhaSenhaId, fila, onLimparMinhaSenha, 
                 })}
               </View>
 
+              <Text style={styles.label}>Editar assunto / observação</Text>
+              <TextInput
+                style={styles.input}
+                value={obsEdit}
+                onChangeText={setObsEdit}
+                placeholder="Assunto ou observação"
+              />
+
               <View style={styles.botoesLinha}>
                 <TouchableOpacity
                   style={[styles.btnSecundario, { flex: 1 }]}
@@ -492,6 +523,7 @@ function MinhaSenhaScreen({ navigation, minhaSenhaId, fila, onLimparMinhaSenha, 
                     setEditando(false);
                     setNomeEdit(senhaAtual.nome);
                     setServicoEdit(senhaAtual.servico);
+                    setObsEdit(senhaAtual.observacao || '');
                   }}
                 >
                   <Text style={styles.btnSecundarioTexto}>Voltar</Text>
@@ -515,14 +547,17 @@ function MinhaSenhaScreen({ navigation, minhaSenhaId, fila, onLimparMinhaSenha, 
 }
 
 // ----------------------------------------------------------------------------
-// 4. TELA DE GERENCIAMENTO / ATENDENTE (Painel de Chamada)
+// 4. TELA DE GERENCIAMENTO / ATENDENTE (Chamar Próximo + Chamar Preferencial)
 // ----------------------------------------------------------------------------
 function AtendenteScreen({ fila, historico, atendimentoAtual, onAtualizar }) {
   const aguardando = fila.filter((item) => item.status === 'Aguardando');
   const proximaSenha = aguardando[0] || null;
+  const proximoPreferencial =
+    aguardando.find((item) => item.servico === 'Preferencial') || null;
   const totalPreferenciais = aguardando.filter((item) => item.servico === 'Preferencial').length;
 
   const alterarStatus = async (id, novoStatus) => {
+    if (!id) return;
     try {
       await axios.patch(`${API_URL}/fila/${id}/status`, { status: novoStatus });
       await onAtualizar();
@@ -567,9 +602,8 @@ function AtendenteScreen({ fila, historico, atendimentoAtual, onAtualizar }) {
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 32 }}>
       <Text style={styles.titulo}>Painel do Atendente</Text>
-      <Text style={styles.subtituloTopo}>Controle do balcão de atendimento</Text>
+      <Text style={styles.subtituloTopo}>Controle do balcão e chamada preferencial</Text>
 
-      {/* Mini indicadores */}
       <View style={styles.statsRow}>
         <View style={styles.statBox}>
           <Text style={styles.statValor}>{aguardando.length}</Text>
@@ -585,30 +619,46 @@ function AtendenteScreen({ fila, historico, atendimentoAtual, onAtualizar }) {
         </View>
       </View>
 
-      {/* Botões principais de chamada */}
       <View style={styles.cardForm}>
-        <Text style={styles.secaoTitulo}>Ações Rápidas</Text>
+        <Text style={styles.secaoTitulo}>Chamada de Senhas</Text>
+
         <View style={styles.botoesLinha}>
           <TouchableOpacity
             style={[styles.btnPrimario, { flex: 1 }, !proximaSenha && styles.btnDesabilitado]}
             disabled={!proximaSenha}
-            onPress={() => alterarStatus(proximaSenha.id, 'Atendendo')}
+            onPress={() => alterarStatus(proximaSenha?.id, 'Atendendo')}
           >
             <Text style={styles.btnPrimarioTexto}>
-              {proximaSenha ? `Chamar ${proximaSenha.numero}` : 'Fila Vazia'}
+              {proximaSenha ? `Chamar ${proximaSenha.numero}` : 'Sem Próximo'}
             </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.btnSucesso, { flex: 1 }, !atendimentoAtual && styles.btnDesabilitado]}
-            disabled={!atendimentoAtual}
-            onPress={() => alterarStatus(atendimentoAtual.id, 'Finalizado')}
+            style={[styles.btnPreferencial, { flex: 1 }, !proximoPreferencial && styles.btnDesabilitado]}
+            disabled={!proximoPreferencial}
+            onPress={() => alterarStatus(proximoPreferencial?.id, 'Atendendo')}
           >
             <Text style={styles.btnPrimarioTexto}>
-              {atendimentoAtual ? `Concluir ${atendimentoAtual.numero}` : 'Ninguém Atendendo'}
+              {proximoPreferencial ? `Preferencial ${proximoPreferencial.numero}` : 'Sem Preferencial'}
             </Text>
           </TouchableOpacity>
         </View>
+
+        <TouchableOpacity
+          style={[
+            styles.btnSucesso,
+            { marginTop: 10 },
+            !atendimentoAtual && styles.btnDesabilitado,
+          ]}
+          disabled={!atendimentoAtual}
+          onPress={() => alterarStatus(atendimentoAtual?.id, 'Finalizado')}
+        >
+          <Text style={styles.btnPrimarioTexto}>
+            {atendimentoAtual
+              ? `Concluir Atendimento (${atendimentoAtual.numero})`
+              : 'Ninguém em Atendimento'}
+          </Text>
+        </TouchableOpacity>
       </View>
 
       <Text style={styles.secaoTitulo}>Senhas Ativas ({fila.length})</Text>
@@ -617,13 +667,16 @@ function AtendenteScreen({ fila, historico, atendimentoAtual, onAtualizar }) {
       ) : (
         fila.map((item) => (
           <View key={item.id} style={styles.cardItem}>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, paddingRight: 8 }}>
               <Text style={styles.itemNumero}>
                 {item.numero} • {item.status}
               </Text>
               <Text style={styles.itemNome}>
                 {item.nome} ({item.servico})
               </Text>
+              {!!item.observacao && (
+                <Text style={styles.itemObs}>Assunto: {item.observacao}</Text>
+              )}
             </View>
             <View style={styles.acoesRow}>
               {item.status === 'Aguardando' && (
@@ -631,7 +684,7 @@ function AtendenteScreen({ fila, historico, atendimentoAtual, onAtualizar }) {
                   style={styles.btnMiniAzul}
                   onPress={() => alterarStatus(item.id, 'Atendendo')}
                 >
-                  <Text style={styles.btnMiniTexto}>Atender</Text>
+                  <Text style={styles.btnMiniTexto}>Chamar</Text>
                 </TouchableOpacity>
               )}
               {item.status === 'Atendendo' && (
@@ -836,6 +889,12 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
   },
+  obsDestaque: {
+    color: '#dbeafe',
+    fontSize: 13,
+    marginTop: 4,
+    fontStyle: 'italic',
+  },
   semAtendimento: {
     color: '#dbeafe',
     fontSize: 15,
@@ -935,13 +994,14 @@ const styles = StyleSheet.create({
     borderColor: '#2563eb',
     backgroundColor: '#eff6ff',
   },
+  opcaoCardPreferencial: {
+    borderColor: '#7c3aed',
+    backgroundColor: '#f5f3ff',
+  },
   opcaoTitulo: {
     fontSize: 15,
     fontWeight: 'bold',
     color: '#1e293b',
-  },
-  opcaoTituloSelecionado: {
-    color: '#1d4ed8',
   },
   opcaoDescricao: {
     fontSize: 12,
@@ -975,7 +1035,15 @@ const styles = StyleSheet.create({
   btnPrimario: {
     backgroundColor: '#ea580c',
     paddingVertical: 12,
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  btnPreferencial: {
+    backgroundColor: '#7c3aed',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
@@ -983,7 +1051,8 @@ const styles = StyleSheet.create({
   btnPrimarioTexto: {
     color: '#ffffff',
     fontWeight: 'bold',
-    fontSize: 15,
+    fontSize: 13,
+    textAlign: 'center',
   },
   btnSucesso: {
     backgroundColor: '#16a34a',
@@ -1072,6 +1141,12 @@ const styles = StyleSheet.create({
   itemServico: {
     fontSize: 13,
     color: '#64748b',
+  },
+  itemObs: {
+    fontSize: 12,
+    color: '#475569',
+    marginTop: 2,
+    fontStyle: 'italic',
   },
   ordemTexto: {
     fontSize: 11,
