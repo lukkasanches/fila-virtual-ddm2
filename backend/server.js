@@ -29,12 +29,20 @@ db.serialize(() => {
 
 const STATUS_VALIDOS = ['Aguardando', 'Atendendo', 'Finalizado'];
 
-// 1. GET /fila - Lista todas as senhas ativas ordenadas por chegada (e opcionalmente ?incluirFinalizados=true)
+// Ordena colocando 'Atendendo' primeiro, depois 'Preferencial' antes das demais, e por ordem de chegada (id ASC)
+const ORDEM_FILA_SQL = `
+  ORDER BY
+    CASE WHEN status = 'Atendendo' THEN 0 ELSE 1 END ASC,
+    CASE WHEN servico = 'Preferencial' THEN 0 ELSE 1 END ASC,
+    id ASC
+`;
+
+// 1. GET /fila - Lista senhas ativas ordenadas por prioridade e chegada (suporta ?incluirFinalizados=true)
 app.get('/fila', (req, res) => {
   const incluirFinalizados = req.query.incluirFinalizados === 'true';
   const sql = incluirFinalizados
-    ? `SELECT * FROM fila ORDER BY id ASC`
-    : `SELECT * FROM fila WHERE status != 'Finalizado' ORDER BY id ASC`;
+    ? `SELECT * FROM fila ${ORDEM_FILA_SQL}`
+    : `SELECT * FROM fila WHERE status != 'Finalizado' ${ORDEM_FILA_SQL}`;
 
   db.all(sql, [], (err, rows) => {
     if (err) {
@@ -73,7 +81,8 @@ app.post('/fila', (req, res) => {
     }
 
     const proximoId = (row && row.maxId ? row.maxId : 0) + 1;
-    const numero = `#${String(proximoId).padStart(3, '0')}`;
+    const prefixo = servico === 'Preferencial' ? 'P' : 'N';
+    const numero = `#${prefixo}${String(proximoId).padStart(3, '0')}`;
 
     db.run(
       `INSERT INTO fila (numero, nome, servico, status) VALUES (?, ?, ?, 'Aguardando')`,
@@ -107,9 +116,12 @@ app.put('/fila/:id', (req, res) => {
     return res.status(400).json({ erro: 'Nome e serviço são obrigatórios para atualizar.' });
   }
 
+  const prefixo = servico === 'Preferencial' ? 'P' : 'N';
+  const numeroAtualizado = `#${prefixo}${String(id).padStart(3, '0')}`;
+
   db.run(
-    `UPDATE fila SET nome = ?, servico = ? WHERE id = ?`,
-    [nome, servico, id],
+    `UPDATE fila SET numero = ?, nome = ?, servico = ? WHERE id = ?`,
+    [numeroAtualizado, nome, servico, id],
     function (err) {
       if (err) {
         return res.status(500).json({ erro: 'Erro ao atualizar senha.', detalhe: err.message });
@@ -176,7 +188,17 @@ app.patch('/fila/:id/status', (req, res) => {
   }
 });
 
-// 6. DELETE /fila/:id - Cancela e remove uma senha da fila
+// 6a. DELETE /fila/historico - Limpa apenas os atendimentos já finalizados
+app.delete('/fila/historico', (req, res) => {
+  db.run(`DELETE FROM fila WHERE status = 'Finalizado'`, [], function (err) {
+    if (err) {
+      return res.status(500).json({ erro: 'Erro ao limpar histórico.', detalhe: err.message });
+    }
+    res.json({ mensagem: 'Histórico de finalizados limpo.', removidos: this.changes });
+  });
+});
+
+// 6b. DELETE /fila/:id - Cancela e remove uma senha da fila
 app.delete('/fila/:id', (req, res) => {
   const id = Number(req.params.id);
 
